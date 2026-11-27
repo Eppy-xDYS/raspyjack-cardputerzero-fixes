@@ -109,6 +109,31 @@ immediate** (previously multi-second).
 - navigation after fix: instant (was multi-second per page switch)
 - Upstream PR: [7h30th3r0n3/Raspyjack#117](https://github.com/7h30th3r0n3/Raspyjack/pull/117)
 
+### 1b. WiFi page field mismatches + too-tight API timeout  *(fixed 2026-11-27, verified)*
+
+Same file (`payloads/utilities/ragnar.py`), found by comparing what the LCD's API client reads
+to what the live Ragnar API actually returns (`curl` against `http://127.0.0.1:8091`):
+
+- **WiFi page always said "Not connected"** even when connected. `/api/wifi/status` reports
+  connection under `wifi_connected` / `network_connected` / `interface_connected`, with
+  `connected_ssid` / `current_ssid` and `ip_address`. The code read plain `connected` / `ssid` /
+  `ip`, which that endpoint never returns, so `bool(data.get("connected"))` was always `False`.
+  *Fix:* `_fetch_wifi_status()` reads the real keys with fallbacks. Verified live →
+  `connected=True, ssid=NETGEAR31, ip=192.168.1.20, iface=wlan0`.
+- **WiFi network list always empty** ("No networks scanned"). `/api/wifi/networks` returns scan
+  results under `available` (and saved ones under `known`), **not** a `networks` key, so
+  `data.get("networks", [])` was always `[]`. *Fix:* `_fetch_wifi_networks()` reads
+  `available`/`known`, lenient on per-entry fields (`signal`/`rssi`, `security`/`encryption`).
+- **`_api_json` timeout was 3 s**, but `/api/status` normally needs ~3–3.5 s (it runs a
+  `sync_all_counts()` measured at 3.55 s), so status fetches failed and the state line flapped.
+  *Fix:* widened to **8 s** — safe now that all polling is off the UI thread.
+
+**Backend note (not a client bug):** Ragnar's web server is single-threaded, so while automation
+is actively scanning (`orchestrator_status = NetworkScanner`), `/api/status` can block for
+**10–17 s** (measured: 1.1 s / 2.1 s / 10.7 s / 17.8 s across consecutive calls). No client
+timeout fully beats that; the background poller just retries and the UI shows the last snapshot
+until a call gets through. Both the LCD and the web UI lag during scan bursts for this reason.
+
 ---
 
 ## 2. GPS / wardriving fixes  *(applied earlier; status = all four "applied")*
