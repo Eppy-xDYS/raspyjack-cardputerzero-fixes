@@ -309,12 +309,20 @@ Backup on device: `payloads/_cc1101_driver.py.bak.<timestamp>`.
   a desktop (`wf-panel-pi` / Wayfire) plus `caddy`, so idle free RAM was only ~87 MB.
 - Ragnar's own `resource_monitor` then blocks/aborts work at 85 %, so scan subprocesses tip it over.
 
-**Fix applied — reclaim GPU RAM (the big, safe win):**
-- `/boot/firmware/config.txt`: **`gpu_mem=128` → `gpu_mem=16`** (backup `config.txt.bak.<ts>`), reboot.
-- Result: `vcgencmd get_mem` → **`gpu=16M arm=496M`**; usable RAM **352 MB → 462 MB (+110 MB)**.
-- **HDMI still works:** the board uses the KMS driver (`dtoverlay=vc4-kms-v3d,cma-64`), which takes
-  display memory from CMA, not the legacy `gpu_mem` split — so `gpu_mem=16` frees RAM without
-  disabling HDMI or the desktop.
+**Fix applied — reclaim GPU RAM:**
+- `/boot/firmware/config.txt`: lower `gpu_mem` from **128** (backup `config.txt.bak.<ts>`), then reboot.
+- **⚠️ Do NOT use `gpu_mem=16` — it disables the camera.** At `gpu_mem ≤ 16` the Pi firmware boots the
+  cut-down `start_cd.elf`, which omits the camera/ISP/VCHI services: the `bcm2835-isp` media device
+  never appears and libcamera/picamera2 report *"No camera number 0 found"* (dmesg: `bcm2835_mmal_vchiq:
+  Failed to open VCHI service connection (status=-22)`). The IMX219 camera (used by **GlitchCam**) then
+  fails to launch. **Any value above 16 loads the full firmware and keeps the camera.**
+- **Use `gpu_mem=64`** — keeps the camera and still frees ~64 MB (`gpu=64M arm=448M`; usable ~352 → ~414 MB).
+  Fall back to `gpu_mem=128` (the original) if 64 ever misbehaves.
+- **Regression note:** an earlier pass set `gpu_mem=16` (freed more — usable 352 → 462 MB) but it
+  **broke the IMX219 camera** and was reverted. Do not use 16, or anything that drops VCHI /
+  `bcm2835_isp` / `vc_sm_cma`.
+- **HDMI is unaffected either way:** the board uses the KMS driver (`dtoverlay=vc4-kms-v3d,cma-64`),
+  which takes display memory from CMA, not the legacy `gpu_mem` split.
 
 **Already in place (no action needed):** zram swap (`/dev/zram0`, 352 MB, lz4) **plus** a 4 GB file
 swap (`/var/swap.raspyjack`). RaspyJack starts from **systemd** units
@@ -325,9 +333,10 @@ swap (`/var/swap.raspyjack`). RaspyJack starts from **systemd** units
   Wayfire/desktop stack (this device is driven entirely over SSH/CLI). RaspyJack is unaffected — it
   runs via systemd, not the desktop session — and HDMI still works, showing a text console login
   instead of the desktop (reversible with `set-default graphical.target`).
-- Result: idle free RAM **190 MB → 234 MB**. Combined with `gpu_mem=16`, idle free went from the
-  original **~87 MB → 234 MB** (≈2.7×). `systemctl isolate` tears down the SSH session it runs in,
-  so run it as a detached unit or just reboot — the `set-default` makes it stick either way.
+- Result: dropping the desktop freed another ~44 MB of idle RAM. (The one-time **234 MB** idle-free
+  reading was taken at the now-reverted `gpu_mem=16`; at the camera-safe `gpu_mem=64` expect roughly
+  48 MB less — still well above the original ~87 MB.) `systemctl isolate` tears down the SSH session it
+  runs in, so run it as a detached unit or just reboot — the `set-default` makes it stick either way.
 
 **Further levers (not applied — optional):**
 - **Disable unused services** (`cups`, `cups-browsed`, `triggerhappy`, `ModemManager`) — minor wins.
