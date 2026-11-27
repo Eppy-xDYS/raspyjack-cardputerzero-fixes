@@ -320,10 +320,16 @@ Backup on device: `payloads/_cc1101_driver.py.bak.<timestamp>`.
 swap (`/var/swap.raspyjack`). RaspyJack starts from **systemd** units
 (`raspyjack-device`, `raspyjack-webui`, `raspyjack-caddy-autoconfig`), *not* the desktop session.
 
+**Also applied — boot to console (no desktop):**
+- `sudo systemctl set-default multi-user.target` + `systemctl isolate multi-user.target` to drop the
+  Wayfire/desktop stack (this device is driven entirely over SSH/CLI). RaspyJack is unaffected — it
+  runs via systemd, not the desktop session — and HDMI still works, showing a text console login
+  instead of the desktop (reversible with `set-default graphical.target`).
+- Result: idle free RAM **190 MB → 234 MB**. Combined with `gpu_mem=16`, idle free went from the
+  original **~87 MB → 234 MB** (≈2.7×). `systemctl isolate` tears down the SSH session it runs in,
+  so run it as a detached unit or just reboot — the `set-default` makes it stick either way.
+
 **Further levers (not applied — optional):**
-- **Boot to console** (`sudo systemctl set-default multi-user.target`) to drop the Wayfire/desktop
-  stack — biggest remaining RAM saving, but then HDMI shows a console instead of the desktop
-  (reversible with `set-default graphical.target`). Safe for RaspyJack since it runs via systemd.
 - **Disable unused services** (`cups`, `cups-browsed`, `triggerhappy`, `ModemManager`) — minor wins.
 - **Run Ragnar with automation off** and scan manually if OOMs persist, since the auto pipeline's
   concurrent scan subprocesses are what spike memory.
