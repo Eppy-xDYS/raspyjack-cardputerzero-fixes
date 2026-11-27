@@ -134,6 +134,29 @@ is actively scanning (`orchestrator_status = NetworkScanner`), `/api/status` can
 timeout fully beats that; the background poller just retries and the UI shows the last snapshot
 until a call gets through. Both the LCD and the web UI lag during scan bursts for this reason.
 
+### 1c. Controls-page actions — ARP Sweep + Deep Scan  *(fixed 2026-11-27, verified)*
+
+Verified the Controls-page actions against the live API (automation paused so it responds):
+
+- **Start/Stop orchestrator, Network Scan, Vuln Scan** → all return `200` with `success`+`message`;
+  the LCD's success check already handles them. ✓
+- **ARP Sweep was always reported "Action failed"** though it worked. `/api/scan/arp-localnet`
+  runs **synchronously (~14 s)** — over the API timeout — and replies with `{"success": "True"}`
+  (a *string*) and no `message`, so the UI's `success is True` test also failed. *Fix:* give it a
+  30 s timeout (new `_api_json(timeout=...)` arg; it runs on the action worker thread, not the UI)
+  and accept a `"true"`-string success. Verified: 13.8 s, `count=5`, UI reports success.
+- **Deep Scan could never work** from the Controls page: it POSTs `/api/scan/deep` with no target,
+  and the endpoint requires one (`{"message": "IP address is required"}`, HTTP 400). *Fix:* removed
+  the dead control item. (Per-target deep scan would belong on the Attacks page.)
+- **Overview counts** (`target_count` / `port_count` / `vulnerability_count`) are present in
+  `/api/status` and read correctly — no bug (observed 8 / 7 / 143).
+
+**WiFi interfaces / external adapter:** on this device only the onboard **`wlan0`** is present
+(connected to NETGEAR31); `lsusb` shows no USB Wi-Fi and Ragnar reports a single interface. A
+live scan returned 4 networks under `available`, confirming the 1b network-list fix end to end. If
+an external USB adapter is attached it appears as `wlan1` and Ragnar can scan on it — the
+per-interface behaviour was not exercised here because the adapter was not plugged in.
+
 ---
 
 ## 2. GPS / wardriving fixes  *(applied earlier; status = all four "applied")*
