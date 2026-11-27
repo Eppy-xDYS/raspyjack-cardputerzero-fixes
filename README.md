@@ -45,40 +45,59 @@ wizard ever drops a broken `010_wiz-nopasswd` (or similar) in `sudoers.d`, remov
 
 ---
 
-## 1. Ragnar — "preflight fails" every launch  *(fixed 2026-11-26, verified)*
+## 1. Ragnar — freezes on start / "Preflight failed"  *(fixed 2026-11-27, verified; upstreamed as PR #117)*
 
-**Symptom:** Launching Payload → Utilities → Ragnar → Start showed **"Preflight failed"**
-every time; Ragnar never started. (GitHub issue
+**Symptom:** Launching Payload → Utilities → Ragnar and pressing **Start** either **froze the
+LCD UI** (screen stuck, not even KEY3 responding) or showed **"Preflight failed"** and never
+started. Exiting and re-entering sometimes showed Ragnar already running. (GitHub issue
 [7h30th3r0n3/Raspyjack#82](https://github.com/7h30th3r0n3/Raspyjack/issues/82).)
 
 **It was NOT a missing dependency.** The issue comment's "install `openai`" workaround does
 not apply to this device — all Ragnar deps are present and `import headlessRagnar` returns
 success (`rc=0`).
 
-**Root cause:** The launcher checks Ragnar by importing it in a subprocess with a **15-second
-timeout**. On this low-power hardware that import pulls in the threat-intel, bluetooth, and
-web-app stack and takes **~22 seconds**. So `subprocess.run(..., timeout=15)` raised
-`TimeoutExpired` — caught and reported as "Preflight failed" — even though the import would
-have succeeded. The post-start web-UI readiness wait (8 s) was too short for the same reason.
+**Two root causes:**
 
-**File:** `payloads/utilities/ragnar.py`
+1. **Start ran on the UI thread.** `_start_ragnar()` was called directly from the UI loop,
+   which blocks while the backend boots. With nothing redrawing, the screen looks frozen and
+   won't even respond to KEY3. The backend is launched with `start_new_session=True`, so it
+   keeps running — hence "exit, re-enter, and it's running."
 
-| Line | Before | After | Reason |
-|------|--------|-------|--------|
-| 224  | `timeout=15,` | `timeout=60,` | preflight import needs ~22 s on this device |
-| 331  | `deadline = time.time() + 8` | `deadline = time.time() + 45` | web UI (port 8091) needs longer to come up |
+2. **The "preflight" check was the thing failing.** Before starting, the launcher ran
+   `import headlessRagnar` in a subprocess under a timeout to test importability. But on this
+   stack that import is **not** a cheap check — it boots Ragnar's *entire* web engine (DB,
+   ThreatIntelligence, Bluetooth, background threads, and it binds the port). Measured
+   **~46 s cold** on this device (heavier than the ~22 s first measured), so it overran even a
+   60 s timeout on a busy device and was reported as "Preflight failed" — and it left a
+   half-started instance behind that could then collide with the real start.
 
-(The stop-wait `deadline` at line 282 was left unchanged.)
+**Fix (`payloads/utilities/ragnar.py`) — supersedes the earlier timeout-only patch:**
 
-Backup saved on device: `payloads/utilities/ragnar.py.bak.20261126-205015`.
+- **Non-blocking start.** Controls-page actions (start/stop, etc.) now run on a daemon worker
+  thread; the UI loop keeps rendering a live `Start Ragnar...` status with the spinner and picks
+  up the result when done. No more frozen screen, and KEY3 always works.
+- **Removed `_preflight_ragnar()` and its call.** The real start already captures import/runtime
+  errors in the Ragnar log, so the redundant, side-effectful boot-and-discard is gone (this also
+  roughly halves startup time).
+- **Lenient post-start wait.** Detect a genuine early crash via `proc.poll()` and surface the log
+  line; otherwise, if the process is still alive after the window, report `starting` instead of a
+  false `Start failed`. The UI keeps polling `/api/status` and shows `API: OK` once it's up.
+  Window widened to **90 s** to match real cold-boot time.
 
-**Verification:** Launched the Ragnar shim exactly as the fixed launcher does; the web UI
-answered **HTTP 200** on `http://127.0.0.1:8091/api/status` (came up ~12 s after start in the
-warm-cache run). Test instance was stopped and port 8091 freed afterward.
+> **The earlier fix is superseded.** Just bumping `timeout=15→60` and `deadline +8→+45` made the
+> freeze *last longer* (the blocking call was still on the UI thread) and preflight could still
+> time out. Those preflight lines no longer exist in the file.
+
+Backups saved on device: `payloads/utilities/ragnar.py.bak.<timestamp>` (one per install).
+
+**Verification:** Installed the new launcher and started the Ragnar shim exactly as it does;
+`/api/status` returned **HTTP 200 after ~78 s** (cold) with **no preflight failure** and the LCD
+UI responsive throughout.
 
 **Measurements captured:**
-- `import headlessRagnar` (cold): `rc=0`, `seconds=22.55`
-- web UI ready after start: `~12 s` (warm)
+- `import headlessRagnar` (cold, as root): `rc=0`, `seconds≈46`
+- web UI ready after start: `~78 s` (cold)
+- Upstream PR: [7h30th3r0n3/Raspyjack#117](https://github.com/7h30th3r0n3/Raspyjack/pull/117)
 
 ---
 
