@@ -183,17 +183,32 @@ Backup on device: `payloads/_cc1101_driver.py.bak.<timestamp>`.
 
 **Result:** all three antenna bands (315 / 433 / 868·915) are now usable, not just 433.
 
-### Other CC1101 software issues found (not yet applied)
+### Other CC1101 software fixes  *(applied & verified)*
 
-1. **`cc1101_tx` C helper not built.** `scripts/cc1101_tx.c` (µs-precise libgpiod OOK bitbang
-   for Flipper Sub-GHz *replay*) is never compiled — the installer doesn't build it and
-   **`libgpiod-dev` is missing**, so it can't compile as-is. The driver's
-   `_send_pulses_native()` does `shutil.which("cc1101_tx")`, gets nothing, and falls back to the
-   Python `gpiod` path — functional but timing-jittery for precise replay. *Fix:* `apt install
-   libgpiod-dev`, then `gcc -O2 -o cc1101_tx cc1101_tx.c $(pkg-config --cflags --libs libgpiod)
-   -lrt` and install on PATH.
+1. **`cc1101_tx` C helper now built.** `scripts/cc1101_tx.c` (µs-precise libgpiod OOK bitbang
+   for Flipper Sub-GHz *replay*) was never compiled — the installer doesn't build it and
+   `libgpiod-dev` was missing, so the driver's `_send_pulses_native()` (`shutil.which("cc1101_tx")`)
+   got nothing and fell back to the jittery Python `gpiod` path. *Applied:*
+   ```bash
+   sudo apt-get install -y libgpiod-dev     # installed 2.2.1
+   cd /root/Raspyjack/scripts
+   sudo gcc -O2 -o /usr/local/bin/cc1101_tx cc1101_tx.c $(pkg-config --cflags --libs libgpiod) -lrt
+   ```
+   Verified: `shutil.which("cc1101_tx")` → `/usr/local/bin/cc1101_tx`, so OOK replay now uses the
+   precise native path. (Rebuild after a RaspyJack update, or add this to the install script.)
 
-2. **Spectrum sweep RSSI sampling.** `payloads/sdr/cc1101_spectrum.py` `_rssi_sweep()` changes
-   frequency and waits only **3 ms** before reading RSSI, without re-entering RX / recalibrating
-   the PLL for the new bin — on the CC1101 that yields invalid per-bin RSSI. *Fix:* per bin,
-   `SIDLE` → set freq → `SRX` (FS_AUTOCAL is already on) → settle before reading.
+2. **Spectrum sweep never set the RF switch.** `payloads/sdr/cc1101_spectrum.py` `_rssi_sweep()`
+   rewrote only the FREQ registers per bin and `main()` never called `set_frequency()`, so the
+   antenna stayed on whatever band `open()` selected (433). Combined with the RF_SW1 bug above,
+   **every band except 433 — and all wide sweeps — read an isolated antenna.** *Applied:* call
+   `radio._set_rf_switch(freq_mhz)` per bin (drives RF_SW0 + RF_SW1 for that bin's band). Verified:
+   a 315 MHz sweep now reads real RF (~−70 to −80 dBm) instead of the isolated −136 floor.
+   Backup: `cc1101_spectrum.py.bak.<timestamp>`.
+
+   *(The 3 ms per-bin settle is actually fine — the sweep does `SIDLE`→set-freq→`SFRX`→`SRX` with
+   FS_AUTOCAL, so it recalibrates; the real bug was the missing RF switch, not the settle time.)*
+
+   **Latent bug noted (not fixed):** the spectrum calls `radio.set_profile("AM650")`, but no
+   `AM650` profile exists in the driver, so `set_profile()` returns False and the sweep silently
+   runs at the narrow default (~100 kHz) bandwidth. A wider OOK/AM profile would make the spectrum
+   far more sensitive.
