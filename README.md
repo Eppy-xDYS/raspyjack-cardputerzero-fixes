@@ -289,3 +289,41 @@ Backup on device: `payloads/_cc1101_driver.py.bak.<timestamp>`.
    `AM650` profile exists in the driver, so `set_profile()` returns False and the sweep silently
    runs at the narrow default (~100 kHz) bandwidth. A wider OOK/AM profile would make the spectrum
    far more sensitive.
+
+---
+
+## 4. Performance / memory tuning — Ragnar OOM under automation  *(applied 2026-11-27, verified)*
+
+**Symptom:** With Ragnar automation running, the engine (`raspyjack_headless.py`) periodically
+**died under memory pressure** on this 512 MB board. The log showed the resource monitor hitting
+`Memory usage at 85.9% (critical) - BLOCKING new operations` and the process vanishing, mid
+`orchestrator` cycle while spawning `nmap` / `arp-scan`.
+
+**Why it OOMs here but stock Bjorn runs fine on a Pi Zero:**
+- **This is a heavy fork, not stock Bjorn.** The engine boots a full modern stack on import —
+  `webapp_modern` (a ~328 KB dashboard), `ThreatIntelligence`, `BluetoothManager`, gamification
+  (8 heavy modules). The import alone takes ~46 s. Stock Bjorn is a lean orchestrator + e-ink UI.
+- **The board was configured like a desktop Pi.** It is a 512 MB board but **`gpu_mem=128`** was
+  reserving 128 MB for the GPU (`vcgencmd get_mem` → `gpu=128M arm=384M`), leaving only ~352 MB
+  usable — *less* than a headless Bjorn Pi Zero W. It also boots to **`graphical.target`** and runs
+  a desktop (`wf-panel-pi` / Wayfire) plus `caddy`, so idle free RAM was only ~87 MB.
+- Ragnar's own `resource_monitor` then blocks/aborts work at 85 %, so scan subprocesses tip it over.
+
+**Fix applied — reclaim GPU RAM (the big, safe win):**
+- `/boot/firmware/config.txt`: **`gpu_mem=128` → `gpu_mem=16`** (backup `config.txt.bak.<ts>`), reboot.
+- Result: `vcgencmd get_mem` → **`gpu=16M arm=496M`**; usable RAM **352 MB → 462 MB (+110 MB)**.
+- **HDMI still works:** the board uses the KMS driver (`dtoverlay=vc4-kms-v3d,cma-64`), which takes
+  display memory from CMA, not the legacy `gpu_mem` split — so `gpu_mem=16` frees RAM without
+  disabling HDMI or the desktop.
+
+**Already in place (no action needed):** zram swap (`/dev/zram0`, 352 MB, lz4) **plus** a 4 GB file
+swap (`/var/swap.raspyjack`). RaspyJack starts from **systemd** units
+(`raspyjack-device`, `raspyjack-webui`, `raspyjack-caddy-autoconfig`), *not* the desktop session.
+
+**Further levers (not applied — optional):**
+- **Boot to console** (`sudo systemctl set-default multi-user.target`) to drop the Wayfire/desktop
+  stack — biggest remaining RAM saving, but then HDMI shows a console instead of the desktop
+  (reversible with `set-default graphical.target`). Safe for RaspyJack since it runs via systemd.
+- **Disable unused services** (`cups`, `cups-browsed`, `triggerhappy`, `ModemManager`) — minor wins.
+- **Run Ragnar with automation off** and scan manually if OOMs persist, since the auto pipeline's
+  concurrent scan subprocesses are what spike memory.
