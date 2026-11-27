@@ -83,6 +83,14 @@ success (`rc=0`).
   line; otherwise, if the process is still alive after the window, report `starting` instead of a
   false `Start failed`. The UI keeps polling `/api/status` and shows `API: OK` once it's up.
   Window widened to **90 s** to match real cold-boot time.
+- **Background polling thread (fixes the navigation lag).** The UI loop used to make every
+  `/api/*` call itself — `/api/status` every 2 s *and* a synchronous fetch of the current page's
+  data on every page switch (the WiFi page made two). Each call blocks up to its 3 s timeout, so
+  with the engine busy, switching screens and scrolling lagged for seconds. Now a daemon thread
+  owns all polling and publishes into a shared snapshot; the UI loop only reads it, renders, and
+  handles buttons, so input is instant. Same endpoints/cadence (status ~2 s, current-page detail
+  ~3 s) plus an `Event` for an immediate refresh on page change/action — no extra device/engine
+  load. The thread is stopped via an `Event` on exit.
 
 > **The earlier fix is superseded.** Just bumping `timeout=15→60` and `deadline +8→+45` made the
 > freeze *last longer* (the blocking call was still on the UI thread) and preflight could still
@@ -91,12 +99,14 @@ success (`rc=0`).
 Backups saved on device: `payloads/utilities/ragnar.py.bak.<timestamp>` (one per install).
 
 **Verification:** Installed the new launcher and started the Ragnar shim exactly as it does;
-`/api/status` returned **HTTP 200 after ~78 s** (cold) with **no preflight failure** and the LCD
-UI responsive throughout.
+`/api/status` returned **HTTP 200 after ~78 s** (cold) with **no preflight failure**, the start
+screen showed a live spinner instead of freezing, and **screen switching / scrolling were
+immediate** (previously multi-second).
 
 **Measurements captured:**
 - `import headlessRagnar` (cold, as root): `rc=0`, `seconds≈46`
 - web UI ready after start: `~78 s` (cold)
+- navigation after fix: instant (was multi-second per page switch)
 - Upstream PR: [7h30th3r0n3/Raspyjack#117](https://github.com/7h30th3r0n3/Raspyjack/pull/117)
 
 ---
