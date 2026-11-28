@@ -43,6 +43,43 @@ their own equivalents (`/etc/sudoers.d/m5cardputerzero-cap-*`, `bruce-cardputerz
 wizard ever drops a broken `010_wiz-nopasswd` (or similar) in `sudoers.d`, remove it and re-run
 `sudo visudo -c` — a single bad drop-in makes *all* sudo refuse to run.
 
+### Launcher WiFi fix — launcher Settings → WiFi couldn't scan/connect  *(fixed 2026-11-27, verified)*
+
+**Symptom:** WiFi couldn't be controlled from the launcher's (`M5CardputerZero-APPLaunch`)
+Settings menu; the only working WiFi control was RaspyJack's own LCD **Settings** submenu.
+
+**Root cause:** The launcher runs as user **`pi`** and drives WiFi through **`nmcli`**. polkit
+answered `auth` (interactive password) for `network-control`, `wifi.scan`,
+`settings.modify.system` and `no` for `enable-disable-wifi` — and the launcher has no way to show a
+password prompt, so every call failed (`nmcli device wifi rescan` →
+`wifi.scan request failed: not authorized`). The stock
+`/usr/share/polkit-1/rules.d/org.freedesktop.NetworkManager.rules` only grants
+`settings.modify.system`, and only to `subject.local && subject.active` — but the launcher runs
+under pi's systemd user manager with **no seat**, so it never matches. RaspyJack works because it
+runs as root (no polkit check).
+
+**Fix:** `/etc/polkit-1/rules.d/50-cardputer-wifi.rules` (root:root, 644), scoped to user `pi`
+and only the four actions the launcher needs:
+
+```js
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.wifi.scan",
+        "org.freedesktop.NetworkManager.settings.modify.system",
+        "org.freedesktop.NetworkManager.enable-disable-wifi"
+    ];
+    if (subject.user == "pi" && allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+});
+```
+
+polkit (v126) loads it automatically — no reboot. **Verified:** `nmcli general permissions` as
+`pi` now shows `yes` for all four, and `nmcli device wifi rescan` / `wifi list` succeed.
+*Trade-off:* any process running as `pi` can now change WiFi without a password (small on this
+single-user device, where `pi` already has sudo).
+
 ---
 
 ## 1. Ragnar — freezes on start / "Preflight failed"  *(fixed 2026-11-27, verified; upstreamed as PR #117)*
