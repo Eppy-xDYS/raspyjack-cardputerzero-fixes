@@ -221,7 +221,7 @@ sudo python3 ~/raspyjack-fixes/rj_fixes.py --apply
 
 ---
 
-## 3. CC1101 Sub-GHz — investigation (hardware test pending)
+## 3. CC1101 Sub-GHz — RF_SW1 fix unlocks 315 / 868·915 MHz  *(fixed 2026-11-26, verified; upstreamed as PR #116)*
 
 Goal: find and fix anything broken in RaspyJack's CC1101 (Sub-GHz cap) support.
 
