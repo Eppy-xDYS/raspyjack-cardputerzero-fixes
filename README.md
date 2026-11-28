@@ -76,7 +76,8 @@ polkit.addRule(function(action, subject) {
 ```
 
 polkit (v126) loads it automatically — no reboot. **Verified:** `nmcli general permissions` as
-`pi` now shows `yes` for all four, and `nmcli device wifi rescan` / `wifi list` succeed.
+`pi` now shows `yes` for all four, `nmcli device wifi rescan` / `wifi list` succeed, and WiFi
+control from the launcher's own Settings → WiFi screen is confirmed working on the device.
 *Trade-off:* any process running as `pi` can now change WiFi without a password (small on this
 single-user device, where `pi` already has sudo).
 
