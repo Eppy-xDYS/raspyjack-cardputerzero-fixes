@@ -81,6 +81,34 @@ control from the launcher's own Settings → WiFi screen is confirmed working on
 *Trade-off:* any process running as `pi` can now change WiFi without a password (small on this
 single-user device, where `pi` already has sudo).
 
+### WiFi power saving off — keep it off across reconnects  *(applied 2026-11-28, verified)*
+
+WiFi power saving makes the link sleep between packets, which shows up as laggy SSH, a sluggish
+RaspyJack web UI and dropped connections. It kept coming back on, so it's now handled by
+[`scripts/wifi_powersave_off.sh`](scripts/wifi_powersave_off.sh) (on the device:
+`~/raspyjack-fixes/wifi_powersave_off.sh`), which is safe to run repeatedly:
+
+```bash
+~/raspyjack-fixes/wifi_powersave_off.sh            # status only, no changes
+sudo ~/raspyjack-fixes/wifi_powersave_off.sh --apply
+```
+
+`--apply`:
+1. NetworkManager global default `wifi.powersave = 2` (disable) in
+   `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`.
+2. Sets `802-11-wireless.powersave = 2` on **every** saved WiFi connection (previously only
+   `CXNK010FE08E` had it; the rest used the global default).
+3. Installs a dispatcher hook, `/etc/NetworkManager/dispatcher.d/99-wifi-powersave-off`, that
+   runs `iw dev <wlan> set power_save off` whenever a wlan interface comes up, so reconnects and
+   launcher WiFi toggles can't turn it back on.
+4. Turns power saving off immediately. It never restarts NetworkManager or reconnects, so SSH stays up.
+
+**Verified:** all 19 saved networks show `disable`; `iw dev wlan0 get power_save` → `off`; forcing
+`wlan0` power save **on** and firing the hook flipped it back to **off**; the
+`NetworkManager-dispatcher` service is enabled. Not yet tested across a reboot. Note: `wlan1`
+(USB adapter) doesn't support power-save changes at all (`Operation not supported`), so there is
+nothing to change on it.
+
 ---
 
 ## 1. Ragnar — freezes on start / "Preflight failed"  *(fixed 2026-11-27, verified; upstreamed as PR #117)*
